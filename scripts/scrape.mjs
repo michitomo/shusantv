@@ -1,23 +1,66 @@
-// GitHub Actions から実行: public/streams.json を生成する
-import { writeFile } from "node:fs/promises";
+// GitHub Actions から実行: public/streams.json と public/vod-archive.json を生成する
+import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { getStreams } from "../lib/scrape.mjs";
+import { getStreams, backfillSangiinMonth } from "../lib/scrape.mjs";
 import { createRequire } from "node:module";
-const { SEED_CHANNELS, knownChannels } = createRequire(import.meta.url)("../public/sangiin-discovery.js");
+const require = createRequire(import.meta.url);
+const { SEED_CHANNELS, knownChannels, day } = require("../public/sangiin-discovery.js");
+const { mergeArchive, backfilled } = require("../public/vod-archive.js");
 
-const out = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public", "streams.json");
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const out = path.join(root, "public", "streams.json");
+const archiveOut = path.join(root, "public", "vod-archive.json");
+const archiveRepo = path.join(root, "data", "vod-archive.json");
+
+async function previousJson(url) {
+  if (!url) return null;
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(5000), cache: "no-store" });
+    if (res.ok) return await res.json();
+    if (res.status !== 404) console.warn(`Previous ${url}: HTTP ${res.status}`);
+  } catch (e) { console.warn(`Previous ${url} unavailable: ${e.message}`); }
+  return null;
+}
+
 const data = await getStreams();
 // 過去に公式一覧で確認したチャンネルを次回デプロイにも引き継ぐ。
 // 失敗しても当日のスクレイプは公開し、公開JSON以外への探索は行わない。
-let previous = [];
-if (process.env.PREVIOUS_STREAMS_URL) {
-  try {
-    const res = await fetch(process.env.PREVIOUS_STREAMS_URL, { signal: AbortSignal.timeout(5000), cache: "no-store" });
-    if (res.ok) previous = knownChannels(await res.json());
-  } catch (e) { console.warn(`Previous channel list unavailable: ${e.message}`); }
-}
-data.sangiinChannels = knownChannels(data, previous, SEED_CHANNELS);
+const previousStreams = await previousJson(process.env.PREVIOUS_STREAMS_URL);
+data.sangiinChannels = knownChannels(data, previousStreams ? knownChannels(previousStreams) : [], SEED_CHANNELS);
 await writeFile(out, JSON.stringify(data, null, 1));
 console.log(`${data.streams.length} streams, ${data.vod.length} vod -> ${out}`);
 if (data.errors.length) console.error("errors:", data.errors);
+
+// ---- 録画アーカイブ ----
+// 前回公開分と、毎朝リポジトリにコミットするコピーの和集合に当日の録画を足す。
+// 公開分が一度欠けてもリポジトリ側から戻せる。
+const previousArchive = await previousJson(process.env.PREVIOUS_STREAMS_URL?.replace(/streams\.json$/, "vod-archive.json"));
+let repoArchive = null;
+try { repoArchive = JSON.parse(await readFile(archiveRepo, "utf8")); } catch {}
+const archive = {
+  updatedAt: data.updatedAt,
+  meetings: mergeArchive(data.vod, previousArchive, repoArchive),
+  backfilled: backfilled(previousArchive, repoArchive),
+  backfillTried: { ...(repoArchive?.backfillTried || {}), ...(previousArchive?.backfillTried || {}) },
+};
+
+// BACKFILL_MONTHS（例 "2026-12"）の月を、未完了なら sid の連番で1回だけ補完する。
+// 取れなかった（遮断など）場合も、同じ日には再試行しない。
+const today = day(Date.now());
+const sids = [...archive.meetings, ...data.streams, ...data.vod]
+  .filter((m) => m.house === "sangiin" || /^sid\d+$/.test(m.id ?? ""))
+  .map((m) => Number(String(m.id).replace(/^sid/, ""))).filter((n) => Number.isSafeInteger(n) && n > 0 && n !== 65535);
+const seed = sids.length ? Math.max(...sids) : Number(process.env.BACKFILL_SEED || 0);
+for (const month of (process.env.BACKFILL_MONTHS || "").split(/[,\s]+/).filter((m) => /^\d{4}-\d{2}$/.test(m))) {
+  if (archive.backfilled.includes(month)) continue;
+  if (archive.backfillTried[month] === today && !process.env.BACKFILL_FORCE) continue;
+  if (!seed) { console.warn(`backfill ${month}: no seed sid yet`); continue; }
+  archive.backfillTried[month] = today;
+  const { meetings, stats } = await backfillSangiinMonth(month, seed, { log: console.log });
+  archive.meetings = mergeArchive(archive.meetings, meetings);
+  if (meetings.length > 0) archive.backfilled = [...new Set([...archive.backfilled, month])].sort();
+  if (stats.sample) console.warn(`backfill ${month}: date not found, sample: ${stats.sample}`);
+}
+await writeFile(archiveOut, JSON.stringify(archive, null, 1));
+console.log(`${archive.meetings.length} archived meetings (backfilled: ${archive.backfilled.join(",") || "none"}) -> ${archiveOut}`);

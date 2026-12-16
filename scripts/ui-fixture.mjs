@@ -26,10 +26,12 @@ export function createFixture() {
         updatedAt: stamp(), sessionDate: '2026-11-10', streams: state.listed && !state.vod ? [entry()] : [],
         vod: state.vod ? [{ house: 'sangiin', id: 'sid9456', name: '総務委員会', hash: 'vodfixture' }] : [],
       });
+      if (url.pathname === '/vod-archive.json') return state.archive ? Response.json(state.archive) : new Response('missing', { status: 404 });
       return new Response(await publicFile(url.pathname.slice(1) || 'index.html'), { headers: { 'Content-Type': url.pathname.endsWith('.js') ? 'text/javascript' : 'text/html' } });
     }
     if (url.hostname === 'cdn.jsdelivr.net') return new Response(url.pathname.includes('hls.js')
       ? `window.Hls = ${HlsMock};` : 'export const loadDefaultJapaneseParser=()=>({parse:s=>[s]});', { headers: { 'Content-Type': 'text/javascript' } });
+    if (url.hostname === 'public.mediasp.jp') return new Response(`player({url:"https://sangiin-live.live.ipcasting.jp/vod/${url.searchParams.get('hash')}/index.m3u8"})`);
     if (url.hostname === 'hlslive.shugiintv.go.jp') return new Response('', { status: 404 });
     if (url.hostname === 'sangiin-live.live.ipcasting.jp') {
       if (url.pathname.endsWith('channel-info.json')) return Response.json({ config: { published: 'public' }, status: {

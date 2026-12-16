@@ -10,7 +10,7 @@
 | ページ | 機能 |
 |---|---|
 | `index.html` 中継グリッド | 開催中の全会議をタイル表示。クリックで音声 ON + 拡大。Chrome 内蔵の音声認識で字幕。**ウォッチ語**（議員名・会派）を検出するとタリーランプ点灯 + 自動フォーカス |
-| `transcript.html` 文字起こし | 参議院の公式字幕（WebVTT）を全文表示・検索・TXT/VTT 保存。BYOK（OpenRouter）で質疑応答カード形式の AI 要約 |
+| `transcript.html` 文字起こし | 参議院の公式字幕（WebVTT）を全文表示・検索・TXT/VTT 保存。日付を指定して過去の録画も開ける。BYOK（OpenRouter）で質疑応答カード形式の AI 要約 |
 | `asr-test.html` | オンデバイス音声認識の動作検証用 |
 
 ### 字幕ログ（サイドパネル）
@@ -125,6 +125,15 @@ flowchart LR
 
 hls.js は `liveSyncDurationCount: 1` など低遅延寄りに調整し、遅れたら最大 1.15 倍速でライブエッジに追従する。
 
+## 過去の録画（日付指定）
+
+文字起こしページの日付欄で、過去の開会日の参議院の録画を開けます。URL は `transcript.html?date=2026-12-10&id=sid9800` の形です。`?id=` だけの直リンクが過去の録画なら、その開会日を開きます。日付を変えても、読んでいる字幕・要約は「選択中（別の日）」として残します。
+
+- 参院サイトの過去検索は POST で CORS もないため、ブラウザからは引けません。代わりに Actions が録画一覧（日付・会議名・VOD hash）を `vod-archive.json` に貯めます。
+- 毎回の実行では、当日の録画一覧（日付リンクから開会日を取る）を、前回公開分の `vod-archive.json` に足します。毎朝の keepalive コミットで `data/vod-archive.json` にも残し、公開分が欠けたときはそこから戻します。
+- 貯め始める前の月は、`BACKFILL_MONTHS`（ワークフローの環境変数）に書いた月だけ、参院の detail ページを sid の連番で1件ずつ取得して補完します。起点は既知の最大 sid（無ければ `BACKFILL_SEED`）です。下方向は前月の開会日が、上方向は該当ページ無しが15件続いたら止め、1回あたり最大400件・250ms間隔に抑えます。補完できた月は `backfilled` に記録して二度と走らせません。取れなかった日は同じ日に再試行しません（`workflow_dispatch` の `backfill_force` で再実行できます）。
+- 字幕（WebVTT）は 2024 年 8 月以降の中継のみです。アーカイブにあっても字幕トラックが無い録画は、開いたときにその旨を表示します。
+
 ## 文字起こしの流れ
 
 ```mermaid
@@ -171,7 +180,9 @@ public/                      ← そのまま Pages にデプロイ
   caption-view.js             字幕バブルと字幕ログの表示・追尾・校正案と原文の切替
   openrouter.js               共有BYOK設定・段落校正キュー
   asr-test.html              音声認識の検証
+  vod-archive.js              録画アーカイブの検証・統合・日付別取り出し
   streams.json               Actions が生成（gitignore）
+  vod-archive.json           Actions が生成する過去の録画一覧（gitignore。毎朝 data/ にコピーをコミット）
 lib/scrape.mjs               衆参スクレイパ（Actions と server.js で共用）
 scripts/scrape.mjs           streams.json を書き出す（Actions 用）
 scripts/llm-*.mjs            要約プロンプト・コスト計測の PoC

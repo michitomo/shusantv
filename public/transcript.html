@@ -24,10 +24,11 @@
   header h1 a { color: inherit; text-decoration: none; }
   header h1 a:hover { color: var(--accent); }
   header .status { color: #9a9aa2; font-size: 11px; letter-spacing: .02em; }
-  select, input[type="search"], button {
+  select, input[type="search"], input[type="date"], button {
     background: rgba(255,255,255,.06); border: 1px solid var(--glass-border); color: #eee;
     border-radius: 999px; padding: 4px 12px; font-size: 12px; outline: none; }
-  select:focus, input[type="search"]:focus { border-color: var(--accent); }
+  select:focus, input[type="search"]:focus, input[type="date"]:focus { border-color: var(--accent); }
+  input[type="date"] { color-scheme: dark; font-family: inherit; }
   select { max-width: 320px; }
   button { cursor: pointer; transition: border-color .2s; }
   button:hover:not(:disabled) { border-color: var(--accent); }
@@ -109,6 +110,7 @@
 <body>
 <header>
   <h1><a href="./">shusantv</a> <span style="color:#6a6a72">/ 文字起こし</span></h1>
+  <input id="date" type="date" title="日付（参議院の録画。中継中は当日のみ）" aria-label="日付">
   <select id="meeting"><option value="">読み込み中…</option></select>
   <input id="filter" type="search" placeholder="絞り込み (議員名・キーワード)">
   <label class="follow"><input type="checkbox" id="follow" checked> 最新に追尾</label>
@@ -147,6 +149,7 @@
 </footer>
 <script src="listing.js"></script>
 <script src="sangiin-discovery.js"></script>
+<script src="vod-archive.js"></script>
 <script src="transcript-loader.js"></script>
 <script src="openrouter.js"></script>
 <script>
@@ -413,13 +416,13 @@ const today = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tok
 $("dlTxt").onclick = () => {
   if (!session) return;
   const body = session.cues.map((c) => `${session.fmtTime(c.t)}\t${c.text.replace(/\n/g, " ")}`).join("\n");
-  download(`${today()}_${session.entry.name}${session.isPartial() ? "_取得済み部分" : ""}.txt`, "text/plain;charset=utf-8", body);
+  download(`${session.entry.date || today()}_${session.entry.name}${session.isPartial() ? "_取得済み部分" : ""}.txt`, "text/plain;charset=utf-8", body);
 };
 $("dlVtt").onclick = () => {
   if (!session) return;
   const ts = (t) => `${String(Math.floor(t / 3600)).padStart(2, "0")}:${String(Math.floor(t / 60) % 60).padStart(2, "0")}:${(t % 60).toFixed(3).padStart(6, "0")}`;
   const body = "WEBVTT\n\n" + session.cues.map((c) => `${ts(c.t)} --> ${ts(c.end)}\n${c.text}`).join("\n\n") + "\n";
-  download(`${today()}_${session.entry.name}${session.isPartial() ? "_取得済み部分" : ""}.vtt`, "text/vtt;charset=utf-8", body);
+  download(`${session.entry.date || today()}_${session.entry.name}${session.isPartial() ? "_取得済み部分" : ""}.vtt`, "text/vtt;charset=utf-8", body);
 };
 
 // ---- AI要約 (BYOK / OpenRouter) ----
@@ -699,24 +702,77 @@ const select = $("meeting");
 const listStatus = $("listStatus");
 const sangiinDiscovery = shusantvSangiin.createDiscovery();
 let listing = { streams: [], vod: [], errors: [] };
+let archive = { meetings: [] };
+let lives = [];
 let entries = new Map();
-let wanted = new URLSearchParams(location.search).get("id");
+const params = new URLSearchParams(location.search);
+let wanted = params.get("id");
+// null は「今日」に追従。過去日は vod-archive.json の録画だけを出す。
+let viewDate = shusantvArchive.validDate(params.get("date")) ? params.get("date") : null;
+const dateGiven = viewDate !== null;
 let renderedChoices = "";
+const dateInput = $("date");
+const shownDate = () => viewDate && viewDate !== today() ? viewDate : today();
+const jpDay = (d) => { const [, m, day] = d.split("-"); return `${Number(m)}月${Number(day)}日`; };
+
+function computeEntries() {
+  const selected = entries.get(select.value) || session?.entry;
+  const date = shownDate();
+  let next;
+  if (date === today()) {
+    next = shusantvSangiin.transcriptEntries(listing, lives, null);
+    // 当日分は公式一覧が翌日に切り替わった後もアーカイブから出す。
+    for (const m of shusantvArchive.meetingsOn(archive, date)) if (!next.has(m.id)) next.set(m.id, { ...m, live: false });
+  } else {
+    next = new Map(shusantvArchive.meetingsOn(archive, date).map((m) => [m.id, { ...m, live: false }]));
+  }
+  // 読んでいる字幕/要約は、録画移行・一覧欠落・日付切替でも消さない。
+  if (selected && !next.has(selected.id)) next.set(selected.id, { ...selected, retained: true });
+  return next;
+}
+
+function renderDate() {
+  const known = shusantvArchive.dates(archive);
+  dateInput.max = today();
+  dateInput.min = known[0] && known[0] < today() ? known[0] : today();
+  if (dateInput.value !== shownDate() && document.activeElement !== dateInput) dateInput.value = shownDate();
+}
+
+dateInput.onchange = () => {
+  if (!shusantvArchive.validDate(dateInput.value)) return;
+  viewDate = dateInput.value === today() ? null : dateInput.value;
+  const url = new URL(location.href);
+  if (viewDate) url.searchParams.set("date", viewDate); else url.searchParams.delete("date");
+  history.replaceState(null, "", url);
+  renderMeetings(computeEntries());
+  if (!session) showMessage(entries.size ? "会議を選択してください" : emptyMessage());
+};
+
+function emptyMessage() {
+  const date = shownDate();
+  if (date === today()) return "本日の参議院の中継・録画はありません(会議一覧は自動更新されます)";
+  const known = shusantvArchive.dates(archive);
+  return `${jpDay(date)}の参議院の録画は見つかりません。` +
+    (known.length ? `記録があるのは ${known[0].replaceAll("-", "/")} 以降の開会日です。` : "録画アーカイブはまだありません。");
+}
 
 function renderMeetings(next) {
   const selectedId = select.value;
-  const signature = JSON.stringify([...next].map(([id, e]) => [id, e.name, e.time, e.live, e.retained]));
+  const signature = JSON.stringify([shownDate(), ...[...next].map(([id, e]) => [id, e.name, e.time, e.live, e.retained])]);
   if (signature !== renderedChoices) {
     renderedChoices = signature;
     select.innerHTML = "";
     const placeholder = document.createElement("option");
     placeholder.value = "";
-    placeholder.textContent = next.size ? `会議を選択 (${next.size}件)` : "本日の参議院の中継・録画はありません";
+    const date = shownDate();
+    placeholder.textContent = next.size ? `会議を選択 (${next.size}件)`
+      : date === today() ? "本日の参議院の中継・録画はありません" : `${jpDay(date)}の録画はありません`;
     select.appendChild(placeholder);
     for (const [label, match] of [
       ["中継中", (e) => e.live && !e.retained],
-      ["本日の録画", (e) => !e.live && !e.retained],
-      ["選択中（一覧掲載終了）", (e) => e.retained],
+      [date === today() ? "本日の録画" : `${jpDay(date)}の録画`, (e) => !e.live && !e.retained],
+      ["選択中（一覧掲載終了）", (e) => e.retained && (e.date || today()) === date],
+      ["選択中（別の日）", (e) => e.retained && (e.date || today()) !== date],
     ]) {
       const group = document.createElement("optgroup");
       group.label = label;
@@ -724,7 +780,8 @@ function renderMeetings(next) {
         if (!match(entry)) continue;
         const opt = document.createElement("option");
         opt.value = entry.id;
-        opt.textContent = `${entry.live && !entry.retained ? "🔴 " : ""}${entry.name} ${entry.time || ""}`.trim();
+        const when = entry.retained && (entry.date || today()) !== date ? `(${jpDay(entry.date || today())})` : entry.time || "";
+        opt.textContent = `${entry.live && !entry.retained ? "🔴 " : ""}${entry.name} ${when}`.trim();
         group.appendChild(opt);
       }
       if (group.children.length) select.appendChild(group);
@@ -751,8 +808,18 @@ select.onchange = () => {
   openMeeting(entries.get(select.value));
 };
 
+async function loadArchive() {
+  try {
+    const res = await fetch("vod-archive.json", { cache: "no-store", signal: AbortSignal.timeout(10_000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    archive = { meetings: shusantvArchive.mergeArchive(data) };
+  } catch {} // 取得できなければ前回の内容のまま（当日分は従来の一覧で出る）。
+}
+
 async function refreshMeetings() {
   let error = "";
+  const archiveLoaded = loadArchive();
   try {
     const res = await fetch("streams.json", { cache: "no-store", signal: AbortSignal.timeout(10_000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -760,9 +827,15 @@ async function refreshMeetings() {
   } catch { error = " / 公式一覧の更新待ち"; }
   // 一覧が遅延/失敗していても、既知の固定チャンネルの開始検知は続ける。
   const discovered = await sangiinDiscovery.poll(listing);
-  const lives = shusantvSangiin.mergeStreams(listing, shusantvListing.streamsForGrid(listing), discovered);
-  const selected = entries.get(select.value) || session?.entry;
-  const next = shusantvSangiin.transcriptEntries(listing, lives, selected);
+  lives = shusantvSangiin.mergeStreams(listing, shusantvListing.streamsForGrid(listing), discovered);
+  await archiveLoaded;
+  // ?id= だけの直リンクが過去の録画なら、その開会日を開く。
+  if (wanted && !dateGiven) {
+    const past = shusantvArchive.find(archive, wanted);
+    if (past && past.date !== today() && !lives.some((s) => s.id === wanted)) viewDate = past.date;
+  }
+  renderDate();
+  const next = computeEntries();
   renderMeetings(next);
   const at = new Date().toLocaleTimeString("ja-JP", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit" });
   const published = new Date(listing.updatedAt);
@@ -771,9 +844,9 @@ async function refreshMeetings() {
       ? published.toLocaleTimeString("ja-JP", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit" })
       : published.toLocaleString("ja-JP", { timeZone: "Asia/Tokyo" })) : "未取得";
   listStatus.textContent = `配信確認 ${at} / 公式一覧 ${listingAt}${error}${wanted ? ` / ${wanted} は一覧更新待ち` : ""}`;
-  if (!session && !next.size) showMessage(error
+  if (!session && !next.size) showMessage(error && shownDate() === today()
     ? "公式一覧を取得できません。既知チャンネルを定期確認しています。"
-    : "本日の参議院の中継・録画はありません(会議一覧は自動更新されます)");
+    : emptyMessage());
 }
 shusantvSangiin.startPolling(refreshMeetings);
 if (location.hash === "#settings") $("gear").onclick();

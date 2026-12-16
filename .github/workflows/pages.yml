@@ -7,10 +7,16 @@ on:
     - cron: "47,52,57 23 * * 0-4"
     - cron: "2,7,12,17,22,27,32,37,42,47,52,57 0-9 * * 1-5"
   workflow_dispatch:
+    inputs:
+      backfill_force:
+        description: "録画アーカイブの月次補完を、今日すでに試していても再実行する"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths-ignore:
       - ".github/schedule-keepalive"
+      - "data/**"
 
 permissions:
   contents: write # 平日朝に活動記録をコミットして 60 日無活動の schedule 停止を防ぐ
@@ -44,6 +50,10 @@ jobs:
         run: node scripts/scrape.mjs
         env:
           PREVIOUS_STREAMS_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/streams.json
+          # 過去の録画を sid の連番で補完する月（完了済みの月は飛ばす）。起点は既知の最大 sid、無ければ BACKFILL_SEED。
+          BACKFILL_MONTHS: "2026-12"
+          BACKFILL_SEED: "9456"
+          BACKFILL_FORCE: ${{ inputs.backfill_force && '1' || '' }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: public
@@ -62,8 +72,11 @@ jobs:
             exit 0
           fi
           echo "$today" > "$stamp"
+          # 録画アーカイブも1日1回リポジトリに残す（公開分が欠けたときの復元元）。
+          if [ -s public/vod-archive.json ]; then mkdir -p data && cp public/vod-archive.json data/vod-archive.json; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add "$stamp"
+          [ -f data/vod-archive.json ] && git add data/vod-archive.json
           git commit -m "chore: keep scheduled scrape alive ($today)"
           git push origin "HEAD:${GITHUB_REF_NAME}"

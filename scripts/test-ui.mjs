@@ -47,6 +47,32 @@ try {
   console.log('PASS listing: discovery/deep link, sentinel rejection, label update, session/summary retention, VOD dedupe, deselect cleanup');
   await page.close();
 
+  // 過去の録画: ?id= だけの直リンクは開会日へ移動し、日付を変えても読んでいる字幕は残す。
+  Object.assign(state, { listed: false, listingFails: false, vod: false, active: false, archive: { meetings: [
+    { house: 'sangiin', id: 'sid9400', date: '2026-11-05', name: '厚生労働委員会', hash: 'pastvod001', time: '10:00' },
+    { house: 'sangiin', id: 'sid9401', date: '2026-11-05', name: '本会議', hash: 'pastvod002' },
+  ] } });
+  page = await harness.open('transcript.html', '?id=sid9400');
+  await until("document.querySelector('.cue') !== null");
+  await check('select.value', 'sid9400');
+  await check('document.getElementById("date").value', '2026-11-05');
+  await check('document.getElementById("date").min', '2026-11-05');
+  await check('JSON.stringify([...entries.keys()])', '["sid9400","sid9401"]');
+  await check(`document.querySelector('optgroup').label`, '11月5日の録画');
+  await page.eval('window.pastSession=session; const d=document.getElementById("date"); d.value="2026-11-10"; d.dispatchEvent(new Event("change"));');
+  await check('session === window.pastSession');
+  await check('entries.get("sid9400").retained');
+  await check(`JSON.stringify([...document.querySelectorAll('optgroup')].map(g => g.label))`, '["選択中（別の日）"]');
+  await check('new URL(location.href).searchParams.get("date")', null);
+  await page.close();
+  page = await harness.open('transcript.html', '?date=2026-11-04');
+  await until("document.getElementById('message')?.textContent.includes('見つかりません')");
+  await check("document.getElementById('message').textContent.includes('2026/11/05 以降')");
+  await check('select.options[0].textContent', '11月4日の録画はありません');
+  console.log('PASS archive: past deep link opens its date, date switch keeps the session, empty day message');
+  await page.close();
+  Object.assign(state, { archive: null, active: true, listingFails: true });
+
   Object.assign(state, { active: true, listingFails: true });
   page = await harness.open('index.html');
   await until("document.querySelector('.tile') !== null");
