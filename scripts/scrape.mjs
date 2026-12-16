@@ -51,7 +51,9 @@ const today = day(Date.now());
 const sids = [...archive.meetings, ...data.streams, ...data.vod]
   .filter((m) => m.house === "sangiin" || /^sid\d+$/.test(m.id ?? ""))
   .map((m) => Number(String(m.id).replace(/^sid/, ""))).filter((n) => Number.isSafeInteger(n) && n > 0 && n !== 65535);
-const seed = sids.length ? Math.max(...sids) : Number(process.env.BACKFILL_SEED || 0);
+// 起点は一覧で実在を確かめた sid。固定の BACKFILL_SEED は手動の強制実行でだけ使う
+// （会議前の朝の実行で、実在しない起点のまま「試行済み」にしないため）。
+const seed = sids.length ? Math.max(...sids) : process.env.BACKFILL_FORCE ? Number(process.env.BACKFILL_SEED || 0) : 0;
 for (const month of (process.env.BACKFILL_MONTHS || "").split(/[,\s]+/).filter((m) => /^\d{4}-\d{2}$/.test(m))) {
   if (archive.backfilled.includes(month)) continue;
   if (archive.backfillTried[month] === today && !process.env.BACKFILL_FORCE) continue;
