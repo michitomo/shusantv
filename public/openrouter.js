@@ -7,12 +7,17 @@
   const ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
   const LIMITS = Object.freeze({ maxText: 4000, maxTokens: 8192, maxQueue: 20, maxJobs: 200 });
   const str = (value, fallback = '') => typeof value === 'string' && value.trim() ? value.trim() : fallback;
-  function config(c) {
-    return { key: str(c?.key), model: str(c?.model, 'openai/gpt-oss-120b'), provider: typeof c?.provider === 'string' ? c.provider.trim() : 'cerebras' };
+  // effort is the summary page's reasoning effort ('none' disables reasoning); proofreading ignores it.
+  const EFFORTS = Object.freeze(['none', 'minimal', 'low', 'medium', 'high', 'xhigh']);
+  function config(c, defaults) {
+    return { key: str(c?.key), model: str(c?.model, str(defaults?.model, 'openai/gpt-oss-120b')).slice(0, 200),
+      provider: typeof c?.provider === 'string' ? c.provider.trim() : 'cerebras',
+      effort: EFFORTS.includes(c?.effort) ? c.effort : 'medium' };
   }
-  function readConfig(storage) {
-    try { return config(JSON.parse(storage.getItem('shusantv.aicfg') || '{}')); }
-    catch { return config(); }
+  // defaults.model lets a page use its own model until the user saves one.
+  function readConfig(storage, defaults) {
+    try { return config(JSON.parse(storage.getItem('shusantv.aicfg') || '{}'), defaults); }
+    catch { return config(null, defaults); }
   }
   function contextOf(c) {
     return Object.freeze(Object.fromEntries(['house', 'name', 'date'].map(k => [k, str(c?.[k], '不明').slice(0, 200)])));
@@ -123,5 +128,5 @@
       getStats: () => ({ queued: queue.length, running: active ? 1 : 0, retained: jobs.size, requests,
         maxText: LIMITS.maxText, maxTokens: LIMITS.maxTokens, maxQueue, maxJobs }) };
   }
-  return { readConfig, buildPrompt, createProofreader, LIMITS };
+  return { readConfig, buildPrompt, createProofreader, LIMITS, EFFORTS };
 });

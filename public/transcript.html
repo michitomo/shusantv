@@ -127,12 +127,23 @@
   <label for="setKey">OpenRouter APIキー</label>
   <input id="setKey" type="password" placeholder="sk-or-...">
   <label for="setModel">モデル</label>
-  <select id="setModel">
-    <option value="openai/gpt-oss-120b">openai/gpt-oss-120b (推奨)</option>
-    <option value="google/gemma-4-31b-it">google/gemma-4-31b-it</option>
-    <option value="openai/gpt-oss-120b:free">openai/gpt-oss-120b:free (無料)</option>
-    <option value="nvidia/nemotron-3-ultra-550b-a55b:free">nvidia/nemotron-3-ultra-550b-a55b:free (無料)</option>
-    <option value="google/gemma-4-31b-it:free">google/gemma-4-31b-it:free (無料)</option>
+  <input id="setModel" type="text" list="setModelList" maxlength="200" spellcheck="false" autocapitalize="off" placeholder="meta/muse-ember-1.1">
+  <datalist id="setModelList">
+    <option value="meta/muse-ember-1.1"></option>
+    <option value="openai/gpt-oss-120b"></option>
+    <option value="google/gemma-4-31b-it"></option>
+    <option value="openai/gpt-oss-120b:free"></option>
+    <option value="nvidia/nemotron-3-ultra-550b-a55b:free"></option>
+    <option value="google/gemma-4-31b-it:free"></option>
+  </datalist>
+  <label for="setEffort">Reasoning effort (要約)</label>
+  <select id="setEffort">
+    <option value="none">なし</option>
+    <option value="minimal">minimal</option>
+    <option value="low">low</option>
+    <option value="medium">medium (既定)</option>
+    <option value="high">high</option>
+    <option value="xhigh">xhigh</option>
   </select>
   <label for="setProvider">プロバイダ (任意・カンマ区切り)</label>
   <input id="setProvider" type="text" placeholder="cerebras">
@@ -430,7 +441,7 @@ $("dlVtt").onclick = () => {
 const CFG_KEY = "shusantv.aicfg";
 const SUMMARY_CHUNK = 180;  // 1チャンクのcue数
 const SUMMARY_CONC = 6;     // 並列数(429回避のため控えめ)
-const REASONING = "medium"; // qaの網羅にはmedium
+const DEFAULT_MODEL = "meta/muse-ember-1.1"; // 未保存時の要約モデル(保存後は共用設定の値)
 
 const SUM_SYSTEM = `あなたは国会審議の自動字幕(誤変換あり)を、2階層で要約するアシスタントです。
 本文は書き換えません。次の2階層に分けて要約し、JSONだけを返します(コードブロック不要):
@@ -443,7 +454,7 @@ const SUM_SYSTEM = `あなたは国会審議の自動字幕(誤変換あり)を�
 
 const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
 
-const cfg = () => OpenRouterProofreader.readConfig(localStorage);
+const cfg = () => OpenRouterProofreader.readConfig(localStorage, { model: DEFAULT_MODEL });
 function refreshActions() {
   $("dlTxt").disabled = $("dlVtt").disabled = !session?.cues.length;
   const partial = !!session?.cues.length && session.isPartial();
@@ -454,18 +465,21 @@ function refreshActions() {
 
 $("gear").onclick = () => {
   const c = cfg();
-  $("setKey").value = c.key; $("setModel").value = c.model; $("setProvider").value = c.provider;
+  $("setKey").value = c.key; $("setModel").value = c.model; $("setEffort").value = c.effort; $("setProvider").value = c.provider;
   $("settings").classList.toggle("open");
 };
 $("setSave").onclick = () => {
   localStorage.setItem(CFG_KEY, JSON.stringify({
-    key: $("setKey").value.trim(), model: $("setModel").value, provider: $("setProvider").value.trim(),
+    key: $("setKey").value.trim(), model: $("setModel").value.trim(), effort: $("setEffort").value, provider: $("setProvider").value.trim(),
   }));
   $("settings").classList.remove("open");
   refreshActions();
 };
 $("setClear").onclick = () => {
-  const c = cfg(); localStorage.setItem(CFG_KEY, JSON.stringify({ ...c, key: "" }));
+  // 保存済みの値だけを残す(ページ既定のモデルを共用設定へ書き込まない)
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(CFG_KEY)) || {}; } catch { /* 無視 */ }
+  localStorage.setItem(CFG_KEY, JSON.stringify({ ...saved, key: "" }));
   $("setKey").value = ""; refreshActions();
 };
 
@@ -482,7 +496,7 @@ async function callChunk(cues, start, end, c) {
     const order = c.provider.split(",").map((s) => s.trim()).filter(Boolean);
     if (order.length) payload.provider = { order, allow_fallbacks: true };
   }
-  if (c.model.includes("gpt-oss")) payload.reasoning = { effort: REASONING };
+  payload.reasoning = { effort: c.effort }; // "none" は推論なし
   const res = await fetchOk("https://openrouter.ai/api/v1/chat/completions", {
     method: "POST",
     headers: { Authorization: `Bearer ${c.key}`, "Content-Type": "application/json" },
@@ -529,7 +543,7 @@ async function summarize() {
     const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(cues)));
     const fingerprint = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2,"0")).join("");
     if (sess !== session) return;
-    const cacheKey = `shusantv.sum.v2.${sess.entry.id}.${fingerprint}.${c.model}`;
+    const cacheKey = `shusantv.sum.v2.${sess.entry.id}.${fingerprint}.${c.model}.${c.effort}`;
     let data = null;
     try { const hit = localStorage.getItem(cacheKey); if (hit) { data = JSON.parse(hit); data.fromCache = true; } } catch { /* 無視 */ }
     if (!data) {
