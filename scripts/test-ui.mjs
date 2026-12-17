@@ -32,7 +32,14 @@ try {
   await check('entries.get("sid9456").name', '総務委員会');
   await check('session === window.originalSession');
   await check("document.getElementById('summary').textContent", '保存中の要約');
+  // 配信停止を公式一覧より先に検知しても、録画が載るまでは「終了・録画準備中」で残す。
+  await refresh({ active: false }, 'refreshMeetings()');
+  await check('entries.get("sid9456").ended');
+  await check('!entries.get("sid9456").retained');
+  await check(`[...document.querySelectorAll('optgroup')].some(g => g.label === '終了・録画準備中' && g.querySelector('option[value="sid9456"]'))`);
+  await check('session === window.originalSession');
   await refresh({ active: false, vod: true }, 'refreshMeetings()');
+  await check('!entries.get("sid9456").ended');
   await check(`document.querySelectorAll('option[value="sid9456"]').length`, 1);
   await check('session === window.originalSession');
   await refresh({ vod: false, listed: false }, 'refreshMeetings()');

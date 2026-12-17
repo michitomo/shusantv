@@ -719,6 +719,8 @@ let listing = { streams: [], vod: [], errors: [] };
 let archive = { meetings: [] };
 let lives = [];
 let entries = new Map();
+// このページで中継中と見た当日の会議。配信停止後、録画が一覧に載るまで「終了・録画準備中」で残す。
+const seenLive = new Map();
 const params = new URLSearchParams(location.search);
 let wanted = params.get("id");
 // null は「今日」に追従。過去日は vod-archive.json の録画だけを出す。
@@ -737,6 +739,12 @@ function computeEntries() {
     next = shusantvSangiin.transcriptEntries(listing, lives, null);
     // 当日分は公式一覧が翌日に切り替わった後もアーカイブから出す。
     for (const m of shusantvArchive.meetingsOn(archive, date)) if (!next.has(m.id)) next.set(m.id, { ...m, live: false });
+    for (const [id, seen] of seenLive) if (seen.day !== date) seenLive.delete(id);
+    for (const e of next.values()) {
+      if (e.live) seenLive.set(e.id, { day: date, entry: e });
+      else if (!e.ended) seenLive.delete(e.id); // 録画が載ったら役目を終える。
+    }
+    for (const [id, seen] of seenLive) if (!next.has(id)) next.set(id, { ...seen.entry, live: false, ended: true });
   } else {
     next = new Map(shusantvArchive.meetingsOn(archive, date).map((m) => [m.id, { ...m, live: false }]));
   }
@@ -772,7 +780,7 @@ function emptyMessage() {
 
 function renderMeetings(next) {
   const selectedId = select.value;
-  const signature = JSON.stringify([shownDate(), ...[...next].map(([id, e]) => [id, e.name, e.time, e.live, e.retained])]);
+  const signature = JSON.stringify([shownDate(), ...[...next].map(([id, e]) => [id, e.name, e.time, e.live, e.ended, e.retained])]);
   if (signature !== renderedChoices) {
     renderedChoices = signature;
     select.innerHTML = "";
@@ -784,7 +792,8 @@ function renderMeetings(next) {
     select.appendChild(placeholder);
     for (const [label, match] of [
       ["中継中", (e) => e.live && !e.retained],
-      [date === today() ? "本日の録画" : `${jpDay(date)}の録画`, (e) => !e.live && !e.retained],
+      ["終了・録画準備中", (e) => e.ended && !e.retained],
+      [date === today() ? "本日の録画" : `${jpDay(date)}の録画`, (e) => !e.live && !e.ended && !e.retained],
       ["選択中（一覧掲載終了）", (e) => e.retained && (e.date || today()) === date],
       ["選択中（別の日）", (e) => e.retained && (e.date || today()) !== date],
     ]) {

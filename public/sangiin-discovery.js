@@ -105,6 +105,12 @@
     }
     if (sameDayListing(data, now)) {
       for (const v of data.vod || []) if (!entries.has(v.id)) entries.set(v.id, { ...v, live: false });
+      // 公式一覧ではまだ中継中だが、配信停止を先に検知して中継一覧から外した会議。
+      // 録画が一覧に載るまでの間も、中継の字幕（終了済みプレイリスト）で読めるよう残す。
+      for (const s of data.streams || []) {
+        if (s.house === "sangiin" && !s.pending && s.m3u8 && !entries.has(s.id))
+          entries.set(s.id, { ...s, live: false, ended: true });
+      }
     }
     // 読んでいる字幕/要約は、録画移行・一覧欠落・日付切替でも消さない。
     if (selected && !entries.has(selected.id)) entries.set(selected.id, { ...selected, retained: true });
