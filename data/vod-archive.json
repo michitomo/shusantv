@@ -1,0 +1,235 @@
+{
+ "updatedAt": "2026-12-17T03:33:59.440Z",
+ "meetings": [
+  {
+   "house": "sangiin",
+   "id": "sid9411",
+   "date": "2026-12-17",
+   "name": "法務委員会",
+   "hash": "dch4jfk02v1c72t5i8lg"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9410",
+   "date": "2026-12-17",
+   "name": "総務委員会",
+   "hash": "dch4jggdpsbc72v0thlg"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9409",
+   "date": "2026-12-16",
+   "name": "政治改革に関する特別委員会",
+   "hash": "dcgfk37v4bvc72vfp73g"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9407",
+   "date": "2026-12-14",
+   "name": "本会議",
+   "hash": "dcdtt3e3acbc72vskv4g"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9402",
+   "date": "2026-12-11",
+   "name": "消費税・支援金法案に関する特別委員会",
+   "hash": "dcd7k1gfv41c72h7i7a0"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9392",
+   "date": "2026-12-11",
+   "name": "決算委員会",
+   "hash": "dcd7k2gfv41c72h7i7ag"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9379",
+   "date": "2026-12-11",
+   "name": "本会議",
+   "hash": "dcd7k10fv41c72h7i770"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9378",
+   "date": "2026-12-10",
+   "name": "国土交通委員会",
+   "hash": "dccgc18fv41c72h7e830"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9377",
+   "date": "2026-12-10",
+   "name": "経済産業委員会",
+   "hash": "dccgc0vl555c72sr77sg"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9376",
+   "date": "2026-12-10",
+   "name": "農林水産委員会",
+   "hash": "dccgc28fv41c72h7e83g"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9375",
+   "date": "2026-12-10",
+   "name": "内閣委員会",
+   "hash": "dccgc1vl555c72sr77vg"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9374",
+   "date": "2026-12-09",
+   "name": "消費税・支援金法案に関する特別委員会",
+   "hash": "dcbqsde3acbc72vs6t8g"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9373",
+   "date": "2026-12-09",
+   "name": "本会議",
+   "hash": "dcbqscvl555c72sr56dg"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9372",
+   "date": "2026-12-08",
+   "name": "環境委員会",
+   "hash": "dcb637nl555c72sr2vmg"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9371",
+   "date": "2026-12-08",
+   "name": "経済産業委員会",
+   "hash": "dcb636nl555c72sr2vh0"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9370",
+   "date": "2026-12-08",
+   "name": "厚生労働委員会",
+   "hash": "dcb638gfv41c72h79ul0"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9369",
+   "date": "2026-12-08",
+   "name": "総務委員会",
+   "hash": "dcb6380fv41c72h79ukg"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9368",
+   "date": "2026-12-08",
+   "name": "内閣委員会",
+   "hash": "dcb63763acbc72vs4mlg"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9367",
+   "date": "2026-12-07",
+   "name": "消費税・支援金法案に関する特別委員会",
+   "hash": "dc96ioofv41c72h73f70"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9366",
+   "date": "2026-12-04",
+   "name": "消費税・支援金法案に関する特別委員会",
+   "hash": "dc8i1t7l555c72sqpog0"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9365",
+   "date": "2026-12-04",
+   "name": "災害対策及び東日本大震災復興特別委員会",
+   "hash": "dc8i1tm3acbc72vrrge0"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9364",
+   "date": "2026-12-03",
+   "name": "消費税・支援金法案に関する特別委員会",
+   "hash": "dc7sjnm3acbc72vrnr90"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9363",
+   "date": "2026-12-03",
+   "name": "国土交通委員会",
+   "hash": "dc7sjom3acbc72vrnr9g"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9362",
+   "date": "2026-12-03",
+   "name": "経済産業委員会",
+   "hash": "dc7sjo7l555c72sqm4f0"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9361",
+   "date": "2026-12-03",
+   "name": "農林水産委員会",
+   "hash": "dc7sjp8fv41c72h6t5h0"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9360",
+   "date": "2026-12-03",
+   "name": "内閣委員会",
+   "hash": "dc7sjp0fv41c72h6t5gg"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9359",
+   "date": "2026-12-02",
+   "name": "消費税・支援金法案に関する特別委員会",
+   "hash": "dc7759fl555c72sqjr6g"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9358",
+   "date": "2026-12-02",
+   "name": "本会議",
+   "hash": "dc7758u3acbc72vrlgsg"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9357",
+   "date": "2026-12-01",
+   "name": "国土交通委員会",
+   "hash": "dc6icamshumc72oghd70"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9356",
+   "date": "2026-12-01",
+   "name": "経済産業委員会",
+   "hash": "dc6ica6shumc72oghd40"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9355",
+   "date": "2026-12-01",
+   "name": "外交防衛委員会",
+   "hash": "dc781r0fv41c72h6r030"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9354",
+   "date": "2026-12-01",
+   "name": "内閣委員会",
+   "hash": "dc6icb7s23gs72vv85gg"
+  }
+ ],
+ "backfilled": [
+  "2026-12"
+ ],
+ "backfillTried": {
+  "2026-12": "2026-12-17"
+ }
+}
