@@ -1,6 +1,20 @@
 {
- "updatedAt": "2026-12-17T03:33:59.440Z",
+ "updatedAt": "2026-12-18T02:45:56.347Z",
  "meetings": [
+  {
+   "house": "sangiin",
+   "id": "sid9413",
+   "date": "2026-12-17",
+   "name": "厚生労働委員会",
+   "hash": "dch4jgodpsbc72v0thr0"
+  },
+  {
+   "house": "sangiin",
+   "id": "sid9412",
+   "date": "2026-12-17",
+   "name": "外交防衛委員会",
+   "hash": "dch4jg402v1c72t5i8og"
+  },
   {
    "house": "sangiin",
    "id": "sid9411",
