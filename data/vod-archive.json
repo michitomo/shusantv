@@ -1,6 +1,13 @@
 {
- "updatedAt": "2026-12-22T04:17:33.362Z",
+ "updatedAt": "2026-12-23T03:40:18.595Z",
  "meetings": [
+  {
+   "house": "sangiin",
+   "id": "sid9423",
+   "date": "2026-12-22",
+   "name": "消費者問題に関する特別委員会",
+   "hash": "dckdgu4se2uc72if38og"
+  },
   {
    "house": "sangiin",
    "id": "sid9421",
