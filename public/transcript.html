@@ -110,7 +110,7 @@
 <body>
 <header>
   <h1><a href="./">shusantv</a> <span style="color:#6a6a72">/ 文字起こし</span></h1>
-  <input id="date" type="date" title="日付（参議院の録画。中継中は当日のみ）" aria-label="日付">
+  <input id="date" type="date" title="日付（衆参の録画。中継中は当日のみ）" aria-label="日付">
   <select id="meeting"><option value="">読み込み中…</option></select>
   <input id="filter" type="search" placeholder="絞り込み (議員名・キーワード)">
   <label class="follow"><input type="checkbox" id="follow" checked> 最新に追尾</label>
@@ -156,10 +156,11 @@
 <div id="transcript"><div id="message">会議を選択してください</div></div>
 <div id="summary" hidden></div>
 <footer>
-  字幕は<a href="https://www.webtv.sangiin.go.jp/webtv/" target="_blank" rel="noopener">参議院インターネット審議中継</a>の音声自動認識によるもので誤変換を含みます。正式な記録は会議録を参照。字幕付き映像・字幕の転載は禁止されています(本ページは個人用ビューアです)
+  字幕は<a href="https://www.shugiintv.go.jp/" target="_blank" rel="noopener">衆議院</a>・<a href="https://www.webtv.sangiin.go.jp/webtv/" target="_blank" rel="noopener">参議院</a>インターネット審議中継の音声自動認識によるもので誤変換を含みます。正式な記録は会議録を参照。字幕付き映像・字幕の転載は禁止されています(本ページは個人用ビューアです)
 </footer>
 <script src="listing.js"></script>
 <script src="sangiin-discovery.js"></script>
+<script src="shugiin.js"></script>
 <script src="vod-archive.js"></script>
 <script src="transcript-loader.js"></script>
 <script src="openrouter.js"></script>
@@ -245,11 +246,19 @@ class TranscriptSession {
   constructor(entry) {
     this.entry = entry;       // { name, m3u8?, hash?, channelInfo?, live }
     this.alive = true;
-    this.cues = [];           // 時刻順
+    this.cues = [];           // 時刻順（表示・保存・要約の対象）
+    this.raw = this.cues;     // 取得した全字幕。衆院は1本の配信に複数の会議が続くので、範囲を切り出して cues にする
     this.keys = new Set();    // 重複排除: "start|text"
     this.subsUrl = null;
     this.startEpoch = entry.programStart ? Date.parse(entry.programStart) : null; // 検知した番組固有の開始時刻
     this.pollTimer = null;
+  }
+  get shugiin() { return this.entry.house === "shugiin"; }
+  get window() { return shusantvShugiin.windowOf(this.entry, this.startEpoch); }
+  // 衆院だけ、開会前・休憩・別の会議の字幕を除く。
+  updateCues() {
+    const state = this.loader?.stats();
+    this.cues = this.shugiin ? shusantvShugiin.trim(this.raw, this.window, !this.entry.live && !!state && !state.pending) : this.raw;
   }
   stop() { this.alive = false; clearTimeout(this.pollTimer); this.loader?.stop(); clearTimeout(this.renderTimer); for (const controller of this.segmentRequests || []) controller.abort(); }
 
@@ -263,7 +272,7 @@ class TranscriptSession {
     }
     const master = await (await fetchOk(masterUrl)).text();
     this.subsUrl = subtitleUri(master, masterUrl);
-    if (!this.subsUrl) throw new Error("字幕トラックがありません(字幕は2024年8月以降の中継のみ)");
+    if (!this.subsUrl) throw new Error(`字幕トラックがありません(字幕は${this.shugiin ? "2026年12月20日" : "2024年8月"}以降の中継のみ)`);
   }
 
   async loadChannelInfo() {
@@ -271,7 +280,8 @@ class TranscriptSession {
     try {
       const info = await (await fetchOk(this.entry.channelInfo)).json();
       const s = info?.status;
-      const matchesId = String(s?.program_id) === this.entry.id.replace(/^sid/, "");
+      // 衆院の番組IDはその部屋の最初の会議のもの。配信の一致は programUid で確かめる。
+      const matchesId = this.shugiin || String(s?.program_id) === this.entry.id.replace(/^sid/, "");
       const matchesUid = !this.entry.programUid || s?.program_uid === this.entry.programUid;
       const start = Date.parse(s?.program_start);
       if (matchesId && matchesUid && Number.isFinite(start)) this.startEpoch = start;
@@ -279,7 +289,11 @@ class TranscriptSession {
   }
 
   fmtTime(t) {
-    return this.startEpoch ? fmtJst.format(new Date(this.startEpoch + t * 1000)) : fmtRel(t);
+    return this.startEpoch ? fmtJst.format(new Date(this.startEpoch + t * 1000)) : fmtRel(this.fromOpening(t));
+  }
+  // 衆院の録画は開会前の待機（長いと数時間）を含むので、その会議の開会からの経過にする。
+  fromOpening(t) {
+    return this.shugiin && this.entry.hash ? Math.max(0, t - (this.entry.speech ?? this.entry.start ?? 0)) : t;
   }
 
   // プレイリストを読み、未取得セグメントの字幕を取り込む。
@@ -302,7 +316,8 @@ class TranscriptSession {
           if (this.keys.has(key)) return false;
           this.keys.add(key); return true;
         });
-        this.cues = shusantvTranscript.mergeCues(this.cues, fresh);
+        this.raw = shusantvTranscript.mergeCues(this.raw, fresh);
+        this.updateCues();
         // Coalesce fast/cache hits without waiting for a slow segment.
         if (!this.renderTimer) this.renderTimer = setTimeout(() => {
           this.renderTimer = null;
@@ -311,10 +326,16 @@ class TranscriptSession {
           refreshActions();
         }, 50);
       },
-      onProgress: () => this.updateStatus()
+      onProgress: () => {
+        // 全部読み終えた時点で、開会宣言が見つからない短い会議も表示する。
+        if (this.alive && this.shugiin && !this.loader.stats().pending) { this.updateCues(); reconcileCues(this); }
+        this.updateStatus();
+      }
     });
-    await this.loader.enqueue(segmentUrls(playlist, this.subsUrl));
-    if (this.alive) reconcileCues(this);
+    const segments = this.shugiin ? shusantvShugiin.segmentsIn(playlist, this.window).map((l) => new URL(l, this.subsUrl).href)
+      : segmentUrls(playlist, this.subsUrl);
+    await this.loader.enqueue(segments);
+    if (this.alive) { this.updateCues(); reconcileCues(this); }
     this.ended = playlist.includes("#EXT-X-ENDLIST");
     this.updateStatus();
   }
@@ -331,7 +352,7 @@ class TranscriptSession {
     statusEl.textContent = state.pending
       ? `字幕取得中 ${state.done}/${state.total}（${this.cues.length} 発言・取得済み部分のみ）`
       : `${this.cues.length} 発言${state.failed ? `（未取得 ${state.failed} セグメント）` : this.entry.live && !this.ended ? " — 中継中(自動更新)" : ""}`;
-    if (!this.cues.length && !state.pending) showMessage(state.failed ? "字幕の一部を取得できませんでした。会議を選び直すと再試行できます。" : this.ended ? "字幕がありません" : "まだ字幕がありません(発言が始まると表示されます)");
+    if (!this.cues.length && !state.pending) showMessage(state.failed ? "字幕の一部を取得できませんでした。会議を選び直すと再試行できます。" : this.ended ? "字幕がありません" : `まだ字幕がありません(${this.shugiin ? "開会すると" : "発言が始まると"}表示されます)`);
   }
 
 }
@@ -347,7 +368,7 @@ function showMessage(text, isError) {
   transcriptEl.appendChild(d);
 }
 function reconcileCues(sess) {
-  if (!sess.alive || !sess.cues.length) return;
+  if (!sess.alive || (!sess.cues.length && !transcriptEl.querySelector(".cue"))) return;
   const visible = !transcriptEl.hidden;
   const follow = visible && $("follow").checked && sess.entry.live;
   const anchor = visible && !follow ? [...transcriptEl.querySelectorAll(".cue")]
@@ -378,7 +399,7 @@ function reconcileCues(sess) {
       if (query) applyFilterToRow(cue.row, query);
     }
     const time = cue.row.querySelector(".t");
-    const label = sess.fmtTime(cue.t), title = `開始から ${fmtRel(cue.t)}`;
+    const label = sess.fmtTime(cue.t), title = `${sess.shugiin && sess.entry.hash ? "開会" : "開始"}から ${fmtRel(sess.fromOpening(cue.t))}`;
     if (time.textContent !== label) time.textContent = label;
     if (time.title !== title) time.title = title;
     place(cue.row);
@@ -715,6 +736,8 @@ async function openMeeting(entry) {
 const select = $("meeting");
 const listStatus = $("listStatus");
 const sangiinDiscovery = shusantvSangiin.createDiscovery();
+const shugiinDiscovery = shusantvSangiin.createDiscovery({ house: "shugiin" });
+let shugiinLives = { streams: [], checkedChannels: new Set() };
 let listing = { streams: [], vod: [], errors: [] };
 let archive = { meetings: [] };
 let lives = [];
@@ -739,9 +762,11 @@ function computeEntries() {
     next = shusantvSangiin.transcriptEntries(listing, lives, null);
     // 当日分は公式一覧が翌日に切り替わった後もアーカイブから出す。
     for (const m of shusantvArchive.meetingsOn(archive, date)) if (!next.has(m.id)) next.set(m.id, { ...m, live: false });
+    // 衆院は会議単位。録画が載るまでは散会後も中継のプレイリストから読む。
+    for (const [id, e] of shusantvShugiin.transcriptEntries(listing, shugiinLives)) if (!next.has(id)) next.set(id, e);
     for (const [id, seen] of seenLive) if (seen.day !== date) seenLive.delete(id);
     for (const e of next.values()) {
-      if (e.live) seenLive.set(e.id, { day: date, entry: e });
+      if (e.live && !e.whole) seenLive.set(e.id, { day: date, entry: e });
       else if (!e.ended) seenLive.delete(e.id); // 録画が載ったら役目を終える。
     }
     for (const [id, seen] of seenLive) if (!next.has(id)) next.set(id, { ...seen.entry, live: false, ended: true });
@@ -772,9 +797,9 @@ dateInput.onchange = () => {
 
 function emptyMessage() {
   const date = shownDate();
-  if (date === today()) return "本日の参議院の中継・録画はありません(会議一覧は自動更新されます)";
+  if (date === today()) return "本日の衆参の中継・録画はありません(会議一覧は自動更新されます)";
   const known = shusantvArchive.dates(archive);
-  return `${jpDay(date)}の参議院の録画は見つかりません。` +
+  return `${jpDay(date)}の衆参の録画は見つかりません。` +
     (known.length ? `記録があるのは ${known[0].replaceAll("-", "/")} 以降の開会日です。` : "録画アーカイブはまだありません。");
 }
 
@@ -788,7 +813,7 @@ function renderMeetings(next) {
     placeholder.value = "";
     const date = shownDate();
     placeholder.textContent = next.size ? `会議を選択 (${next.size}件)`
-      : date === today() ? "本日の参議院の中継・録画はありません" : `${jpDay(date)}の録画はありません`;
+      : date === today() ? "本日の衆参の中継・録画はありません" : `${jpDay(date)}の録画はありません`;
     select.appendChild(placeholder);
     for (const [label, match] of [
       ["中継中", (e) => e.live && !e.retained],
@@ -804,7 +829,7 @@ function renderMeetings(next) {
         const opt = document.createElement("option");
         opt.value = entry.id;
         const when = entry.retained && (entry.date || today()) !== date ? `(${jpDay(entry.date || today())})` : entry.time || "";
-        opt.textContent = `${entry.live && !entry.retained ? "🔴 " : ""}${entry.name} ${when}`.trim();
+        opt.textContent = `${entry.live && !entry.retained ? "🔴 " : ""}${entry.house === "shugiin" ? "衆" : "参"} ${entry.name} ${when}`.trim();
         group.appendChild(opt);
       }
       if (group.children.length) select.appendChild(group);
@@ -813,7 +838,15 @@ function renderMeetings(next) {
   }
   entries = next;
   // 名前の確定だけでは字幕セッションを開き直さず、字幕・検索・要約をそのまま維持する。
-  if (session && next.has(session.entry.id)) session.entry.name = next.get(session.entry.id).name;
+  if (session && next.has(session.entry.id)) {
+    const fresh = next.get(session.entry.id);
+    session.entry.name = fresh.name;
+    // 衆院は同じ配信で次の会議が続くので、散会と次の会議の開会時刻を反映して切り分ける。
+    if (session.shugiin && !session.entry.hash && !fresh.retained) {
+      Object.assign(session.entry, { live: !!fresh.live, next: fresh.next ?? session.entry.next });
+      if (session.loader) { session.updateCues(); reconcileCues(session); session.updateStatus(); }
+    }
+  }
   if (wanted && next.has(wanted)) {
     select.value = wanted;
     const entry = next.get(wanted);
@@ -849,8 +882,9 @@ async function refreshMeetings() {
     listing = await res.json();
   } catch { error = " / 公式一覧の更新待ち"; }
   // 一覧が遅延/失敗していても、既知の固定チャンネルの開始検知は続ける。
-  const discovered = await sangiinDiscovery.poll(listing);
-  lives = shusantvSangiin.mergeStreams(listing, shusantvListing.streamsForGrid(listing), discovered);
+  const [discovered, shugiin] = await Promise.all([sangiinDiscovery.poll(listing), shugiinDiscovery.poll(listing)]);
+  shugiinLives = shugiin;
+  lives = shusantvSangiin.mergeStreams(listing, shusantvListing.streamsForGrid(listing).filter((s) => s.house !== "shugiin"), discovered);
   await archiveLoaded;
   // ?id= だけの直リンクが過去の録画なら、その開会日を開く。
   if (wanted && !dateGiven) {

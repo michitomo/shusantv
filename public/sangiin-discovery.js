@@ -5,12 +5,20 @@
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.shusantvSangiin = api;
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
-  const ORIGIN = "https://sangiin-live.live.ipcasting.jp";
+  // 衆院も2026-12-20から同じ配信基盤（mediasp）。ホスト・既知チャンネル・保存先だけが違う。
   // 2026-11-10に公式ページ/公開一覧から確認。新規チャンネルは一覧から追加学習する。
   const SEED_CHANNELS = ["cpl6pa5632pig7l1fg4g", "collj06mbb93lo02e190"];
   const POLL_MS = 60_000;
   const FRESH_MS = 120_000;
-  const STORAGE_KEY = "shusantv-sangiin-channels-v1";
+  const HOUSES = {
+    sangiin: { origin: "https://sangiin-live.live.ipcasting.jp", seeds: SEED_CHANNELS,
+      listed: "sangiinChannels", storageKey: "shusantv-sangiin-channels-v1" },
+    shugiin: { origin: "https://msp-aa639d3414-live.mediasp.ipcasting.jp",
+      // 2026-12-23の公式一覧で確認した委員会室。本会議場など未確認の部屋は一覧から追加学習する。
+      seeds: ["db2s0a1gjrms7117v7m0", "db2rvqhgjrms7117v7ig", "db2s1btj017c712au96g", "db2s12sfnihc716d3kbg", "db2s1u5j017c712au9a0",
+        "db2ruv5j017c712au8q0", "db2rvc9gjrms7117v7i0", "db2s0m4fnihc716d3kb0", "db2rs7cfnihc716d3jq0"],
+      listed: "shugiinChannels", storageKey: "shusantv-shugiin-channels-v1" },
+  };
   const validHash = (s) => typeof s === "string" && /^[a-z0-9]{12,64}$/.test(s);
   const day = (value) => {
     const d = new Date(value);
@@ -24,21 +32,23 @@
     return Number.isFinite(t) && t <= +now + 30_000 && day(t) === day(now)
       && (!data.sangiinSessionDate || data.sangiinSessionDate === day(now));
   }
-  function channelHash(entry) {
+  function channelHash(entry, house = "sangiin") {
     for (const value of [entry?.channelInfo, entry?.m3u8]) {
       try {
         const u = new URL(value);
         const m = u.pathname.match(/^\/live\/([a-z0-9]{12,64})\.h\//);
-        if (u.origin === ORIGIN && !u.username && !u.password && m) return m[1];
+        if (u.origin === HOUSES[house].origin && !u.username && !u.password && m) return m[1];
       } catch {}
     }
     return null;
   }
   // 新しい公式一覧を優先し、保存先によらず同じ検証・上限を使う。
-  function knownChannels(...sources) {
+  const knownChannels = (...sources) => channelsOf("sangiin", ...sources);
+  function channelsOf(house, ...sources) {
+    const { listed } = HOUSES[house];
     const hashes = sources.flatMap((source) => Array.isArray(source) ? source : [
-      ...(Array.isArray(source?.streams) ? source.streams.filter((s) => s.house === "sangiin").map(channelHash) : []),
-      ...(Array.isArray(source?.sangiinChannels) ? source.sangiinChannels : []),
+      ...(Array.isArray(source?.streams) ? source.streams.filter((s) => s.house === house).map((s) => channelHash(s, house)) : []),
+      ...(Array.isArray(source?.[listed]) ? source[listed] : []),
     ]);
     return [...new Set(hashes.filter(validHash))].slice(0, 32);
   }
@@ -59,7 +69,7 @@
       && Number.isFinite(Date.parse(s.program_start)) && Number.isFinite(Date.parse(s.latest_pts))
       && recent(s.date, now);
   }
-  function candidateFromInfo(hash, info, now = Date.now()) {
+  function candidateFromInfo(hash, info, now = Date.now(), house = "sangiin") {
     const s = info?.status;
     const id = Number(s?.program_id);
     if (!validMetadata(info, now) || !validHash(hash) || info?.config?.published !== "public" || s?.output !== "active"
@@ -69,9 +79,11 @@
     const schedule = (Array.isArray(info.schedules) ? info.schedules : [])
       .find((x) => x.status?.program_uid === s.program_uid);
     if (schedule?.status?.program_end || (schedule?.config?.published && schedule.config.published !== "public")) return null;
-    const base = `${ORIGIN}/live/${hash}.h/${s.program_uid}`;
+    const base = `${HOUSES[house].origin}/live/${hash}.h/${s.program_uid}`;
     return {
-      house: "sangiin", id: `sid${id}`, name: `参院・会議名確認中 (sid${id})`,
+      // 衆院の配信は部屋単位で、1本に複数の会議が続く。番組IDは先頭の会議のものなので会議の特定には使わない。
+      ...(house === "sangiin" ? { house, id: `sid${id}`, name: `参院・会議名確認中 (sid${id})` }
+        : { house, id: `shu-${hash}`, name: "衆院・会議名確認中", channelHash: hash }),
       time: new Date(start).toLocaleTimeString("ja-JP", { timeZone: "Asia/Tokyo", hour: "2-digit", minute: "2-digit" }),
       pending: false, discovered: true, nameConfirmed: false, subtitleAvailable: s.subtitle === "active",
       programUid: s.program_uid, programStart: s.program_start,
@@ -119,25 +131,26 @@
   function createDiscovery(options = {}) {
     const fetcher = options.fetch || globalThis.fetch.bind(globalThis);
     const now = options.now || Date.now;
+    const house = options.house || "sangiin", { origin, seeds, storageKey } = HOUSES[house];
     let storage = options.storage;
     if (storage === undefined) { try { storage = globalThis.localStorage; } catch {} }
     const states = new Map();
     let running = null;
     function learn(data) {
       let saved = [];
-      try { const value = JSON.parse(storage?.getItem(STORAGE_KEY) || "[]"); if (Array.isArray(value)) saved = value; } catch {}
+      try { const value = JSON.parse(storage?.getItem(storageKey) || "[]"); if (Array.isArray(value)) saved = value; } catch {}
       // 最新一覧を優先。上限を超える場合は古い学習分を捨て、新チャンネルを飢餓状態にしない。
-      const hashes = knownChannels(data, saved, [...states.keys()], SEED_CHANNELS);
+      const hashes = channelsOf(house, data, saved, [...states.keys()], seeds);
       for (const hash of hashes) if (!states.has(hash)) states.set(hash, { next: 0, failures: 0, info: null });
       for (const hash of states.keys()) if (!hashes.includes(hash)) states.delete(hash);
-      try { storage?.setItem(STORAGE_KEY, JSON.stringify(hashes)); } catch {}
+      try { storage?.setItem(storageKey, JSON.stringify(hashes)); } catch {}
     }
     function snapshot() {
       const streams = [], checkedChannels = new Set();
       for (const [hash, state] of states) {
         if (!recent(state.info?.status?.date, now())) continue;
         checkedChannels.add(hash);
-        const candidate = candidateFromInfo(hash, state.info, now());
+        const candidate = candidateFromInfo(hash, state.info, now(), house);
         if (candidate) streams.push(candidate);
       }
       return { streams, checkedChannels };
@@ -154,7 +167,7 @@
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), options.timeoutMs || 6000);
             try {
-              const res = await fetcher(`${ORIGIN}/live/${hash}.h/channel-info.json`, {
+              const res = await fetcher(`${origin}/live/${hash}.h/channel-info.json`, {
                 signal: controller.signal, cache: "no-store", credentials: "omit",
               });
               if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -193,6 +206,6 @@
     run();
     return () => { stopped = true; clearTimeout(timer); doc.removeEventListener("visibilitychange", visible); };
   }
-  return { SEED_CHANNELS, POLL_MS, FRESH_MS, day, sameDayListing, channelHash, knownChannels, candidateFromInfo,
+  return { HOUSES, channelsOf, SEED_CHANNELS, POLL_MS, FRESH_MS, day, sameDayListing, channelHash, knownChannels, candidateFromInfo,
     mergeStreams, transcriptEntries, createDiscovery, startPolling };
 });

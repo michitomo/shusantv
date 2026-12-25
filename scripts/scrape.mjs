@@ -2,10 +2,10 @@
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { getStreams, backfillSangiinMonth } from "../lib/scrape.mjs";
+import { getStreams, getShugiinVod, backfillSangiinMonth } from "../lib/scrape.mjs";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
-const { SEED_CHANNELS, knownChannels, day } = require("../public/sangiin-discovery.js");
+const { HOUSES, SEED_CHANNELS, knownChannels, channelsOf, day } = require("../public/sangiin-discovery.js");
 const { mergeArchive, backfilled } = require("../public/vod-archive.js");
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -28,9 +28,7 @@ const data = await getStreams();
 // 失敗しても当日のスクレイプは公開し、公開JSON以外への探索は行わない。
 const previousStreams = await previousJson(process.env.PREVIOUS_STREAMS_URL);
 data.sangiinChannels = knownChannels(data, previousStreams ? knownChannels(previousStreams) : [], SEED_CHANNELS);
-await writeFile(out, JSON.stringify(data, null, 1));
-console.log(`${data.streams.length} streams, ${data.vod.length} vod -> ${out}`);
-if (data.errors.length) console.error("errors:", data.errors);
+data.shugiinChannels = channelsOf("shugiin", data, previousStreams ? channelsOf("shugiin", previousStreams) : [], HOUSES.shugiin.seeds);
 
 // ---- 録画アーカイブ ----
 // 前回公開分と、毎朝リポジトリにコミットするコピーの和集合に当日の録画を足す。
@@ -38,12 +36,24 @@ if (data.errors.length) console.error("errors:", data.errors);
 const previousArchive = await previousJson(process.env.PREVIOUS_STREAMS_URL?.replace(/streams\.json$/, "vod-archive.json"));
 let repoArchive = null;
 try { repoArchive = JSON.parse(await readFile(archiveRepo, "utf8")); } catch {}
+// 衆院の録画は会議ページから。失敗しても参院と中継一覧の公開は続ける。
+let shugiinVod = [];
+try {
+  const { meetings, errors } = await getShugiinVod(mergeArchive(previousArchive, repoArchive));
+  shugiinVod = meetings;
+  data.errors.push(...errors);
+} catch (e) { data.errors.push(`衆院録画: ${e}`); }
 const archive = {
   updatedAt: data.updatedAt,
-  meetings: mergeArchive(data.vod, previousArchive, repoArchive),
+  meetings: mergeArchive(shugiinVod, data.vod, previousArchive, repoArchive),
   backfilled: backfilled(previousArchive, repoArchive),
   backfillTried: { ...(repoArchive?.backfillTried || {}), ...(previousArchive?.backfillTried || {}) },
 };
+
+data.vod.push(...archive.meetings.filter((m) => m.house === "shugiin" && m.date === day(Date.now())));
+await writeFile(out, JSON.stringify(data, null, 1));
+console.log(`${data.streams.length} streams, ${data.vod.length} vod -> ${out}`);
+if (data.errors.length) console.error("errors:", data.errors);
 
 // BACKFILL_MONTHS（例 "2026-12"）の月を、未完了なら sid の連番で1回だけ補完する。
 // 取れなかった（遮断など）場合も、同じ日には再試行しない。

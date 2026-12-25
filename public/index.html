@@ -254,6 +254,7 @@
 <button id="gate" type="button">クリックで開始（音声・発言認識の有効化）</button>
 <script src="listing.js"></script>
 <script src="sangiin-discovery.js"></script>
+<script src="shugiin.js"></script>
 <script src="caption-history.js"></script>
 <script src="caption-store.js"></script>
 <script src="caption-view.js"></script>
@@ -414,7 +415,7 @@ gate.addEventListener("click", async function () {
 // タイルの字幕・音声経路を用意する(ASR あり: ゲート前は actx が無いので何もしない。各経路とも再呼び出しは無害)
 function setupCaptions(t) {
   if (asrMode) initAudio(t);
-  else if (t.stream.house === "sangiin") attachVtt(t);
+  else attachVtt(t);
   syncCapPanel();
 }
 
@@ -958,28 +959,9 @@ if (window.ResizeObserver) new ResizeObserver(relayout).observe(grid);
 else window.addEventListener("resize", relayout);
 
 // ---- 一覧取得 ----
-// 衆議院は m3u8 が CORS 開放されているためブラウザから全 room を直接プローブできる。
-// streams.json が遅延していても開始直後の中継を拾う。委員会名は部屋番号から作らない
-// （同じ room が日によって別委員会になる。room00 だけ本会議場なので仮名にできる）。
-const SHU_ROOMS = Array.from({ length: 19 }, (_, i) => `room${String(i).padStart(2, "0")}`);
-async function probeShugiin(known) {
-  const found = [];
-  await Promise.all(
-    SHU_ROOMS.filter((r) => !known.has(r)).map(async (roomId) => {
-      try {
-        const url = `https://hlslive.shugiintv.go.jp/${roomId}/amlst:${roomId}/playlist.m3u8`;
-        const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(6000) });
-        if (res.ok && (await res.text()).includes("#EXTM3U"))
-          found.push({
-            house: "shugiin", id: roomId, time: "", m3u8: url, nameConfirmed: false,
-            name: shusantvListing.fallbackShugiinName(roomId),
-          });
-      } catch {}
-    })
-  );
-  return found;
-}
-
+// 衆参とも既知チャンネルの公開メタデータをブラウザから直接確認し、公式一覧より先に開始・終了を拾う。
+// 衆院の会議名は当日の公式一覧からだけ付ける（同じ部屋で別の会議が続くため、部屋からは推測しない）。
+const shugiinDiscovery = shusantvSangiin.createDiscovery({ house: "shugiin" });
 const sangiinDiscovery = shusantvSangiin.createDiscovery();
 let lastListing = { streams: [], vod: [], errors: [] };
 async function refresh() {
@@ -996,9 +978,9 @@ async function refresh() {
     const namesCurrent = demo || shusantvListing.listingCurrent(data);
     let streams = demo ? (data.streams ?? []) : shusantvListing.streamsForGrid(data);
     if (!demo) {
-      const knownRooms = new Set(streams.filter((s) => s.house === "shugiin").map((s) => s.id));
-      const [shu, san] = await Promise.all([probeShugiin(knownRooms), sangiinDiscovery.poll(data)]);
-      streams = shusantvSangiin.mergeStreams(data, [...streams, ...shu], san);
+      const [shu, san] = await Promise.all([shugiinDiscovery.poll(data), sangiinDiscovery.poll(data)]);
+      streams = [...shusantvShugiin.gridStreams(data, shu),
+        ...shusantvSangiin.mergeStreams(data, streams.filter((s) => s.house !== "shugiin"), san)];
     }
     const ids = new Set(streams.map((s) => s.id));
     for (const id of tiles.keys()) if (!ids.has(id)) removeTile(id);
@@ -1029,7 +1011,7 @@ async function refresh() {
     statusEl.textContent =
       `${streams.length}件中継中 (衆${streams.filter(s=>s.house==="shugiin").length}/参${streams.filter(s=>s.house==="sangiin").length})` +
       ` 更新: ${stamp}` +
-      (namesCurrent ? "" : " （公式一覧の更新待ち・参院は配信状態を直接確認）") +
+      (namesCurrent ? "" : " （公式一覧の更新待ち・配信状態は直接確認）") +
       (errors.length ? ` ⚠ ${errors.join("; ")}` : "") + listingError;
     grid.querySelector(".empty")?.remove();
     if (!streams.length) grid.insertAdjacentHTML("beforeend", `<div class="empty">現在中継中の会議はありません</div>`);

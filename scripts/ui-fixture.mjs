@@ -22,7 +22,7 @@ export function createFixture() {
   async function fetch(value) {
     const url = new URL(value, 'https://test.local/');
     if (url.hostname === 'test.local') {
-      if (url.pathname === '/streams.json') return state.listingFails ? new Response('fail', { status: 503 }) : Response.json({
+      if (url.pathname === '/streams.json') return state.listing ? Response.json(state.listing) : state.listingFails ? new Response('fail', { status: 503 }) : Response.json({
         updatedAt: stamp(), sessionDate: '2026-11-10', streams: state.listed && !state.vod ? [entry()] : [],
         vod: state.vod ? [{ house: 'sangiin', id: 'sid9456', name: '総務委員会', hash: 'vodfixture' }] : [],
       });
@@ -32,7 +32,7 @@ export function createFixture() {
     if (url.hostname === 'cdn.jsdelivr.net') return new Response(url.pathname.includes('hls.js')
       ? `window.Hls = ${HlsMock};` : 'export const loadDefaultJapaneseParser=()=>({parse:s=>[s]});', { headers: { 'Content-Type': 'text/javascript' } });
     if (url.hostname === 'public.mediasp.jp') return new Response(`player({url:"https://sangiin-live.live.ipcasting.jp/vod/${url.searchParams.get('hash')}/index.m3u8"})`);
-    if (url.hostname === 'hlslive.shugiintv.go.jp') return new Response('', { status: 404 });
+    if (url.hostname === 'msp-aa639d3414-live.mediasp.ipcasting.jp') return state.shugiin ? state.shugiin(url) : new Response('', { status: 502 });
     if (url.hostname === 'sangiin-live.live.ipcasting.jp') {
       if (url.pathname.endsWith('channel-info.json')) return Response.json({ config: { published: 'public' }, status: {
         output: state.active ? 'active' : 'inactive', program_id: url.pathname.includes(hash) ? 9456 : 65535, program_uid: state.uid,

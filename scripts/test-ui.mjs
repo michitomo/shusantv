@@ -80,6 +80,68 @@ try {
   await page.close();
   Object.assign(state, { archive: null, active: true, listingFails: true });
 
+  // 衆院: 同じ配信で続く2つの会議。グリッドは部屋単位、文字起こしは会議単位で切り替わる。
+  {
+    const saved = { now: state.now, fetch: null };
+    const ch = 'db2s0a1gjrms7117v7m0', uid = 'dcl4bjepjtms7109kn6g', origin = 'https://msp-aa639d3414-live.mediasp.ipcasting.jp';
+    const program = `${origin}/live/${ch}.h/${uid}`;
+    const row = (id, name, time, rowState) => ({ house: 'shugiin', id, name, time, state: rowState, channelHash: ch, programUid: uid, m3u8: `${program}/index.m3u8`, channelInfo: `${program}/channel-info.json` });
+    state.now = Date.parse('2026-12-23T00:05:00Z');
+    const iso = () => new Date(state.now).toISOString();
+    const vtt = cues => cues.map(([m, s, text]) => `00:${m}:${s}.000 --> 00:${m}:${s + 3}.000\n${text}\n`).join('\n');
+    state.shugiin = url => {
+      if (!url.pathname.includes(ch)) return new Response('', { status: 502 });
+      if (url.pathname.endsWith('channel-info.json')) return Response.json({ config: { published: 'public' }, schedules: [], status: { output: 'active', program_id: 56661, program_uid: uid,
+        program_start: '2026-12-23T08:31:13+09:00', date: iso(), latest_pts: iso(), subtitle: 'active' } });
+      if (url.pathname.endsWith('/index.m3u8')) return new Response('#EXTM3U\n#EXT-X-MEDIA:TYPE=SUBTITLES,URI="index-19.webvtt.m3u8"\n');
+      if (url.pathname.endsWith('webvtt.m3u8')) return new Response('#EXTM3U\r\n#EXTINF:1700.0,\r\n/segments/' + ch + '/a.vtt\r\n#EXTINF:300.0,\r\n/segments/' + ch + '/b.vtt\r\n#EXTINF:3400.0,\r\n/segments/' + ch + '/c.vtt\r\n');
+      if (url.pathname.endsWith('a.vtt')) return new Response(`WEBVTT\n\n${vtt([[10, 10, '待機中の会話です']])}`);
+      if (url.pathname.endsWith('b.vtt')) return new Response(`WEBVTT\n\n${vtt([[29, 21, '開会前の会話です'], [29, 51, 'おはようございます。これより会議を開きます。'], [33, 10, '本日はこれにて散会いたします。']])}`);
+      return new Response(`WEBVTT\n\n${vtt([[40, 10, '散会後の会話です']])}\n01:29:40.000 --> 01:29:43.000\nこれより会議を開きます。法務の件です。\n`);
+    };
+    state.listing = { updatedAt: iso(), sessionDate: '2026-12-23', sangiinSessionDate: '2026-12-23', streams: [], vod: [], shugiinMeetings: [row('deli56661', '決算行政監視委員会', '9:00', 'live')] };
+    page = await harness.open('transcript.html', '?id=deli56661');
+    await until("document.querySelector('.cue') !== null");
+    await until('!session.loader.stats().pending');
+    const lines = "JSON.stringify([...document.querySelectorAll('.cue .txt')].map(n => n.textContent))";
+    await check(lines, '["これより会議を開きます。","本日はこれにて散会いたします。"]');
+    await check("document.querySelector('.cue .t').textContent", '09:01:04');
+    await check(`document.querySelector('option[value="deli56661"]').textContent`, '🔴 衆 決算行政監視委員会 9:00');
+    await page.eval('window.shuSession=session');
+    state.listing = { ...state.listing, shugiinMeetings: [row('deli56661', '決算行政監視委員会', '9:00', 'ended'), row('deli56660', '法務委員会', '10:00', 'live')] };
+    state.now = Date.parse('2026-12-23T01:03:00Z'); state.listing.updatedAt = iso(); await page.tick();
+    await page.eval('refreshMeetings()');
+    await check('session === window.shuSession && !session.entry.live');
+    await check(lines, '["これより会議を開きます。","本日はこれにて散会いたします。"]');
+    await page.eval('select.value="deli56660"; select.dispatchEvent(new Event("change"));');
+    await until("document.querySelector('.cue .txt')?.textContent.includes('法務')");
+    await check(lines, '["これより会議を開きます。法務の件です。"]');
+    await page.close();
+    // 録画: 会議の開会からの経過時刻で表示する。
+    state.listing = { ...state.listing, shugiinMeetings: [] };
+    state.archive = { meetings: [{ house: 'shugiin', id: 'deli56639', date: '2026-12-22', name: '本会議', hash: 'shuvod001', time: '19:12', start: 0, speech: 1, end: 10 }] };
+    page = await harness.open('transcript.html', '?id=deli56639');
+    await until("document.querySelector('.cue') !== null");
+    await check("document.querySelector('.cue .t').textContent", '0:00:00');
+    await check('document.getElementById("date").value', '2026-12-22');
+    await page.close();
+
+    state.archive = null; state.now = Date.parse('2026-12-23T00:05:00Z');
+    state.listing = { ...state.listing, updatedAt: iso(), shugiinMeetings: [row('deli56661', '決算行政監視委員会', '9:00', 'live')] };
+    page = await harness.open('index.html');
+    await until(`!!tiles.get("shu-${ch}")`);
+    await check(`tiles.get("shu-${ch}").stream.name`, '決算行政監視委員会');
+    await page.eval(`window.shuTile=tiles.get("shu-${ch}")`);
+    state.now = Date.parse('2026-12-23T01:03:00Z'); await page.tick();
+    state.listing = { ...state.listing, updatedAt: iso(), shugiinMeetings: [row('deli56661', '決算行政監視委員会', '9:00', 'ended'), row('deli56660', '法務委員会', '10:00', 'live')] };
+    await page.eval('refresh()');
+    await check(`tiles.get("shu-${ch}") === window.shuTile`);
+    await check("[...document.querySelectorAll('.nfull')].some(n => n.textContent.includes('法務委員会'))");
+    console.log('PASS shugiin: shared-program split, pre-opening/after-closing removal, listing switch, VOD, grid tile retention');
+    await page.close();
+    Object.assign(state, { now: saved.now, shugiin: null, listing: null, archive: null });
+  }
+
   Object.assign(state, { active: true, listingFails: true });
   page = await harness.open('index.html');
   await until("document.querySelector('.tile') !== null");

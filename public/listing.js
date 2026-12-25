@@ -1,7 +1,6 @@
-// 衆議院の配信部屋番号は委員会に固定ではない。
-// room17 は 2026-10-28 が文部科学委員会、2026-11-04 と 2026-11-05 が内閣委員会。
-// room12 は 2026-10-28 が経済産業委員会、2026-11-05 午前が災害対策特別委員会。
-// 部屋番号から委員会名を推測すると、別の日の対応がそのまま表示される。
+// 衆議院の配信チャンネル（部屋）は委員会に固定ではない。
+// 同じ部屋で同じ日に別の会議が続き、別の日には別の委員会が入る。
+// チャンネルから委員会名を推測せず、当日の公式一覧だけを使う。
 (function (root, factory) {
   const api = factory();
   if (typeof module === "object" && module.exports) module.exports = api;
@@ -31,19 +30,12 @@
     return now.getTime() - updated.getTime() < SHU_NAME_MAX_AGE_MS;
   }
 
-  // 古い一覧の衆参は捨てる。部屋 URL は日をまたいでも生きるため、
-  // 残すと 10/28 の「room17 = 文部科学委員会」が 11/5 の内閣委員会に付く。
+  // 古い一覧の衆参は捨てる。別の日の会議名が、同じ部屋の今の会議に付くのを防ぐ。
   function streamsForGrid(data, now = new Date()) {
     const streams = Array.isArray(data?.streams) ? data.streams.slice() : [];
     if (listingCurrent(data, now)) return streams;
     return streams.filter((s) => s.house !== "shugiin" && s.house !== "sangiin");
   }
 
-  // 公式一覧に無い部屋をプローブしたときの表示名。
-  // room00 は本会議場で固定。委員会室は日によって会議が変わるので名前を作らない。
-  function fallbackShugiinName(roomId) {
-    return roomId === "room00" ? "本会議" : `中継中 (${roomId})`;
-  }
-
-  return { SHU_NAME_MAX_AGE_MS, jstDay, listingCurrent, streamsForGrid, fallbackShugiinName };
+  return { SHU_NAME_MAX_AGE_MS, jstDay, listingCurrent, streamsForGrid };
 });
