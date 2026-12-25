@@ -2,16 +2,24 @@ name: scrape-and-deploy
 
 on:
   schedule:
-    # JST 平日 8:47〜18:57 に約5分間隔 (UTC)。正時を外して cron の遅延を避ける。
-    # 式そのものを変えると、止まった schedule の再登録になる。
-    - cron: "47,52,57 23 * * 0-4"
-    - cron: "2,7,12,17,22,27,32,37,42,47,52,57 0-9 * * 1-5"
+    # schedule は連鎖の起点だけ。間引かれて数時間遅れるため、細かい間隔の設定は効かない。
+    # 朝の開会に間に合うよう、JST 平日 0〜7時台に分けて置く(UTC)。日中の分は連鎖が切れたときの保険。
+    # 会議のある日は watch ジョブが次の実行を呼び出し続ける。
+    - cron: "17 15 * * 0-4"
+    - cron: "41 17 * * 0-4"
+    - cron: "23 20 * * 0-4"
+    - cron: "11 22 * * 0-4"
+    - cron: "37 0,3,6,9 * * 1-5"
   workflow_dispatch:
     inputs:
       backfill_force:
         description: "録画アーカイブの月次補完を、今日すでに試していても再実行する"
         type: boolean
         default: false
+      failures:
+        description: "連鎖中の連続失敗回数（自動で渡す。手動実行では空のまま）"
+        type: string
+        default: "0"
   push:
     branches: [main]
     paths-ignore:
@@ -63,7 +71,7 @@ jobs:
       # enable API は停止を解除するだけで、無活動のカウントは戻らない。
       # 平日朝に日付ファイルをコミットし、次回の60日をリセットする。
       - name: Keep schedule alive
-        if: github.event_name == 'schedule' && github.event.schedule == '47,52,57 23 * * 0-4'
+        if: github.event_name != 'push' && github.ref == 'refs/heads/main'
         continue-on-error: true
         run: |
           today=$(TZ=Asia/Tokyo date +%F)
@@ -80,3 +88,39 @@ jobs:
           [ -f data/vod-archive.json ] && git add data/vod-archive.json
           git commit -m "chore: keep scheduled scrape alive ($today)"
           git push origin "HEAD:${GITHUB_REF_NAME}"
+
+  # 会議のある日は、一覧が変わるか10分たつまで待って、次の実行を呼び出す。
+  # 新しい実行が始まると concurrency により待機中の実行は取り消されるので、連鎖は常に1本。
+  watch:
+    needs: deploy
+    if: ${{ (success() || failure()) && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Count consecutive failures
+        run: |
+          case "$PREVIOUS" in ''|*[!0-9]*) PREVIOUS=0;; esac
+          if [ "$RESULT" = success ]; then n=0; else n=$((PREVIOUS + 1)); fi
+          echo "FAILURES=$n" >> "$GITHUB_ENV"
+        env:
+          RESULT: ${{ needs.deploy.result }}
+          PREVIOUS: ${{ inputs.failures }}
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: wait
+        run: node scripts/wait-next.mjs
+      - name: Start the next update
+        if: steps.wait.outputs.next == 'true'
+        run: |
+          for i in 1 2 3; do
+            gh api -X POST "repos/${{ github.repository }}/actions/workflows/pages.yml/dispatches" -f ref=main -f "inputs[failures]=$FAILURES" && exit 0
+            sleep 20
+          done
+          exit 1
+        env:
+          GH_TOKEN: ${{ github.token }}
